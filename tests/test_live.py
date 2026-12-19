@@ -27,6 +27,10 @@ class Fake:
         self._hit("hrv", day)
         return None
 
+    def get_sleep_data(self, day):
+        self._hit("sleep", day)
+        return {}
+
     def get_health_snapshots_range(self, start, end):
         self._hit("snapshots", start, end)
         return [{"startTimestampLocal": f"{end}T07:00:00.0",

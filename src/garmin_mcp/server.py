@@ -431,16 +431,30 @@ def snapshot_rows(snapshots, start, end) -> list[dict]:
         if "RMSSD_HRV" in values:
             rows.append(clean({
                 "time": (s.get("startTimestampLocal") or day)[:16],
+                "gmt": (s.get("startTimestampGMT") or "")[:16] or None,
                 "rmssd": values.get("RMSSD_HRV"), "sdrr": values.get("SDRR_HRV"),
                 "hr": values.get("HEART_RATE"), "stress": values.get("STRESS"),
             }))
     return rows
 
 
+def tag_sleep(rows: list[dict], nights: dict[str, dict]) -> list[dict]:
+    """Mark each reading by whether it fell inside a recorded sleep window."""
+    for row in rows:
+        day, at = row["time"][:10], row.pop("gmt", None)
+        near = [nights[d] for d in (day, shift(day, 1)) if d in nights]
+        if at and any((n.get("start_gmt") or "~") <= at <= (n.get("end_gmt") or "") for n in near):
+            row["during"] = "sleep_window"
+        else:  # without that day's night we can't tell
+            row["during"] = "awake" if at and day in nights else "unknown"
+    return rows
+
+
 @tool
 def get_hrv(start_date: str | None = None, end_date: str | None = None, offset: int = 0) -> dict:
     """Nightly HRV where the watch records it; otherwise HRV from Health Snapshot readings
-    (RMSSD, SDRR in ms), live or from the export."""
+    (RMSSD, SDRR in ms), live or from the export. Snapshots are started by hand: compare readings
+    with the same 'during' value (sleep_window or awake), and treat neither as a nightly average."""
     snap_days = lambda: [to_date(s.get("calendarDate")) for s in source().health_snapshots] if export() else []
     start, end = window(snap_days, start_date, end_date)
 
@@ -453,10 +467,14 @@ def get_hrv(start_date: str | None = None, end_date: str | None = None, offset: 
             kind = "nightly HRV"
             return [{"date": d, **nights[d]} for d in sorted(nights, reverse=True)]
         found = _live.metric("get_health_snapshots_range", {"start": start, "end": end})
-        return snapshot_rows(found or [], start, end)
+        rows = snapshot_rows(found or [], start, end)
+        return tag_sleep(rows, _live.sleep(dates(start, shift(end, 1)))) if rows else rows
 
-    rows, meta = fetch(start, end, from_live,
-                       lambda: snapshot_rows(source().health_snapshots, start, end))
+    def from_export():
+        nights = {d: export_sleep(r) for d, r in source().sleep.items()}
+        return tag_sleep(snapshot_rows(source().health_snapshots, start, end), nights)
+
+    rows, meta = fetch(start, end, from_live, from_export)
     meta["kind"] = kind
     return page(rows, offset, start=start, end=end, **meta)
 
@@ -465,24 +483,33 @@ def get_hrv(start_date: str | None = None, end_date: str | None = None, offset: 
 
 @tool
 def get_training_status(start_date: str | None = None, end_date: str | None = None, offset: int = 0) -> dict:
-    """Today's live training status where the watch provides one, and VO2max history from the export."""
+    """Live training status where the watch provides one (it says so when not), and the dates the
+    VO2max estimate changed, from the export."""
     start, end = check(start_date), check(end_date)
     meta = {}
     if _live is not None:
         try:
             status = _live.training_status(end or today())
-            meta["live_status"] = status or "Garmin returned no training status"
+            meta["live_status"] = status or (
+                f"not available: Garmin returned no training status for {end or today()}. "
+                "The watch most likely does not provide it.")
             if status and size(meta) > MAX_BYTES // 2:
                 meta["live_status"] = "use read_metric get_training_status for the full status"
         except LiveUnavailable as e:
+            meta["live_status"] = "unknown: live Garmin could not be read"
             meta["note"] = str(e)
-    rows = []
-    for m in reversed(source().max_met) if export() else []:
+    by_date = {}  # max_met is in update order, so the last estimate of a day wins
+    for m in source().max_met if export() else []:
         day = to_date(m.get("calendarDate"))
-        if (not start and not end) or within(day, start, end):
-            rows.append(clean({"date": day, "vo2max": m.get("vo2MaxValue"), "sport": m.get("sport")}))
-    rows = [dict(t) for t in dict.fromkeys(tuple(r.items()) for r in rows)]  # drop repeats
-    return page(rows, offset, rows_are="VO2max from the export", **meta)
+        if m.get("vo2MaxValue") is not None and within(day, start, end):
+            by_date[day] = m["vo2MaxValue"]
+    changes = []
+    for day in sorted(by_date):
+        if not changes or by_date[day] != changes[-1]["vo2max"]:
+            changes.append({"date": day, "vo2max": by_date[day]})
+    if by_date:
+        meta["latest_reading"] = {"date": max(by_date), "vo2max": by_date[max(by_date)]}
+    return page(changes[::-1], offset, rows_are="days the VO2max estimate changed, from the export", **meta)
 
 
 def export_weights(start, end) -> list[dict]:
@@ -529,11 +556,65 @@ def get_trend(metric: Literal["resting_hr", "steps", "stress", "body_battery_hig
     days, meta = table(kind, start, end)
     groups = defaultdict(list)
     for day, row in days.items():
-        if row.get(key) is not None:
+        partial = day == today() and metric in ("steps", "stress")
+        if row.get(key) is not None and not partial:
             groups[period(day, group_by)].append(row[key])
     rows = [{group_by: k, "avg": round(sum(v) / len(v), 1), "min": min(v), "max": max(v), "days": len(v)}
             for k, v in sorted(groups.items(), reverse=True)]
     return page(rows, offset, metric=metric, start=start, end=end, **meta)
+
+
+def mean(rows, key):
+    values = [r[key] for r in rows if r.get(key) is not None]
+    return round(sum(values) / len(values), 1) if values else None
+
+
+@tool
+def get_weekly_overview(week_start: str | None = None) -> dict:
+    """Seven days in one table: steps, resting HR, stress, body battery, sleep and activity, with
+    averages and activity totals. week_start is YYYY-MM-DD; default the last 7 days."""
+    if week_start:
+        start = check(week_start)
+        end = shift(start, 6)
+    else:
+        start, end = window(lambda: source().days if export() else [], None, None, default=7)
+    days, days_meta = table("days", start, end)
+    nights, sleep_meta = table("sleep", start, end)
+    activities, act_meta = activity_list(start, end, None)
+    rows = []
+    for day in reversed(dates(start, end)):
+        d, s = days.get(day, {}), nights.get(day, {})
+        minutes = sum(a.get("duration_min") or 0 for a in activities if (a.get("start") or "")[:10] == day)
+        rows.append(clean({
+            "date": day, "steps": d.get("steps"), "resting_hr": d.get("resting_hr"),
+            "stress_avg": d.get("stress_avg"), "bb_high": d.get("bb_high"), "bb_low": d.get("bb_low"),
+            "sleep_h": s.get("asleep_h"), "sleep_score": s.get("score"),
+            "activity_min": round(minutes) or None,
+        }))
+    whole = [r for r in rows if r["date"] != today()]  # today's totals are still building
+    types = defaultdict(int)
+    for a in activities:
+        types[a.get("type")] += 1
+    sources = {"daily": days_meta, "sleep": sleep_meta, "activities": act_meta}
+    notes = sorted({m["note"] for m in sources.values() if m.get("note")})
+    return clean({
+        "start": start, "end": end,
+        "source": {k: m["source"] for k, m in sources.items()},
+        "note": "; ".join(notes) or None,
+        "averages": clean({
+            **{k: mean(whole, k) for k in ("steps", "resting_hr", "stress_avg", "bb_high", "bb_low")},
+            **{k: mean(rows, k) for k in ("sleep_h", "sleep_score")},
+        }),
+        "averages_exclude_today": "daily values only" if len(whole) < len(rows) else None,
+        "activities": {
+            "count": len(activities),
+            "hours": round(sum(a.get("duration_min") or 0 for a in activities) / 60, 1),
+            "km": round(sum(a.get("distance_km") or 0 for a in activities), 1),
+            "kcal": round(sum(a.get("kcal") or 0 for a in activities)),
+            "by_type": dict(types),
+        },
+        "rows": rows,
+    })
 
 
 # ---------- every other metric ----------
@@ -598,7 +679,7 @@ def read_metric(metric: str, args: dict | None = None, path: str | None = None, 
 # ---------- export-only ----------
 
 RECORD_UNITS = {"Farthest": "m", "Longest Ride": "m", "Elevation": "m", "Steps": "steps", "Streak": "days",
-                "Fastest": "seconds", "Longest": "raw"}
+                "Fastest": "seconds", "Best": "seconds", "Longest": "raw"}
 
 
 @tool

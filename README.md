@@ -31,6 +31,9 @@ Then add the server in the Claude desktop app (Settings > Developer > Edit Confi
 `--export` is optional: it is the zip from Garmin's data export, used as a fallback and for
 long history. If the app cannot find `uv`, use the full path from `which uv`.
 
+`get_weekly_overview` gives seven days of steps, resting HR, stress, body battery, sleep and
+activity in one call.
+
 ## Where data comes from
 
 | Request | Source |

@@ -69,3 +69,27 @@ def test_sleep_trend_and_bad_date(export):
 def test_missing_export(tmp_path):
     with pytest.raises(FileNotFoundError):
         ExportSource(tmp_path / "nope.zip")
+
+
+def test_weekly_overview(export):
+    week = server.get_weekly_overview("2026-01-01")
+    assert (week["end"], len(week["rows"])) == ("2026-01-07", 7)
+    assert week["averages"]["steps"] == 4000 and week["averages"]["sleep_h"] == 3.0
+    assert week["activities"]["by_type"] == {"running": 1} and week["rows"][0]["activity_min"] == 10
+
+
+def test_vo2max_shows_only_changes(export):
+    export.__dict__["max_met"] = [
+        {"calendarDate": f"2026-01-0{d}", "vo2MaxValue": v}
+        for d, v in ((1, 60), (1, 61), (2, 61), (3, 61), (4, 62), (5, 62))]
+    result = server.get_training_status()
+    assert result["rows"] == [{"date": "2026-01-04", "vo2max": 62}, {"date": "2026-01-01", "vo2max": 61}]
+    assert result["latest_reading"] == {"date": "2026-01-05", "vo2max": 62}
+
+
+def test_hrv_readings_are_tagged():
+    night = {"2026-01-02": {"start_gmt": "2026-01-01T22:00", "end_gmt": "2026-01-02T06:00"}}
+    rows = [{"time": "2026-01-01T23:30", "gmt": "2026-01-01T22:30"},
+            {"time": "2026-01-02T13:00", "gmt": "2026-01-02T12:00"},
+            {"time": "2026-01-09T13:00", "gmt": "2026-01-09T12:00"}]
+    assert [r["during"] for r in server.tag_sleep(rows, night)] == ["sleep_window", "awake", "unknown"]
