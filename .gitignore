@@ -1,0 +1,6 @@
+.env
+.garmin-mcp/
+.venv/
+__pycache__/
+*.zip
+DI_CONNECT/

@@ -1,0 +1,20 @@
+[project]
+name = "garmin-mcp"
+version = "0.1.0"
+description = "Local, read-only MCP server over a Garmin data export"
+requires-python = ">=3.12"
+dependencies = [
+    "garminconnect>=0.3.22,<0.4",
+    "curl_cffi",
+    "mcp>=1.9,<2",
+]
+
+[project.scripts]
+garmin-mcp = "garmin_mcp.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
