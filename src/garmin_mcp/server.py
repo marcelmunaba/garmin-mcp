@@ -12,7 +12,7 @@ from typing import Literal
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-from . import catalog
+from . import catalog, imports, strength, web
 from .live import LiveSource, LiveUnavailable
 from .source import ExportSource, local_time, to_date
 
@@ -45,6 +45,34 @@ def source() -> ExportSource:
     if found is None:
         raise RuntimeError("This needs a Garmin export: set GARMIN_EXPORT or pass --export.")
     return found
+
+
+def strength_workouts(source_name: str | None = None) -> tuple[list[dict], dict]:
+    """Workouts from every strength export that is there, or just source_name, newest first;
+    and the result's "source" (and "note" for any export left out)."""
+    known = imports.names("strength")
+    if source_name:
+        broken = imports.problems()
+        if source_name in broken:
+            raise ValueError(f"The definition of {source_name!r} can't be used: {broken[source_name]}")
+        if source_name not in known:
+            raise ValueError(f"Unknown strength source {source_name!r}. Known: {', '.join(known)}.")
+        found = imports.get(source_name)
+        if found is None:
+            raise RuntimeError(imports.where(source_name))
+        return found.records, {"source": found.name}  # asked for by name: its errors show
+    workouts, used, notes = [], [], []
+    for src in imports.available("strength"):
+        try:
+            workouts += src.records
+            used.append(src.name)
+        except (OSError, ValueError) as e:  # one bad file must not hide the others
+            notes.append(f"{src.label} left out: {e}")
+    if not used:
+        raise RuntimeError(" ".join(notes) or " ".join(imports.where(n) for n in known)
+                           or "No strength source is defined.")
+    workouts.sort(key=lambda w: w["start"], reverse=True)
+    return workouts, {"source": ",".join(used), **({"note": "; ".join(notes)} if notes else {})}
 
 
 def tool(fn):
@@ -597,6 +625,18 @@ def get_weekly_overview(week_start: str | None = None) -> dict:
         types[a.get("type")] += 1
     sources = {"daily": days_meta, "sleep": sleep_meta, "activities": act_meta}
     notes = sorted({m["note"] for m in sources.values() if m.get("note")})
+    imported = []
+    for src in imports.available("strength"):
+        try:
+            imported += src.records
+        except (OSError, ValueError) as e:  # a bad file must not take the other data down
+            notes.append(f"{src.label} data left out: {e}")
+    change = strength.merge_week(rows, activities, imported)
+    for name, sessions in change["sessions"].items():
+        types[f"{name}_strength"] += sessions
+    types["strength_training"] -= change["matched"]  # counted once, as <source>_strength
+    if types["strength_training"] <= 0:
+        del types["strength_training"]
     return clean({
         "start": start, "end": end,
         "source": {k: m["source"] for k, m in sources.items()},
@@ -607,14 +647,72 @@ def get_weekly_overview(week_start: str | None = None) -> dict:
         }),
         "averages_exclude_today": "daily values only" if len(whole) < len(rows) else None,
         "activities": {
-            "count": len(activities),
-            "hours": round(sum(a.get("duration_min") or 0 for a in activities) / 60, 1),
+            "count": len(activities) + change["added"],
+            "hours": round((sum(a.get("duration_min") or 0 for a in activities)
+                            + change["added_minutes"]) / 60, 1),
             "km": round(sum(a.get("distance_km") or 0 for a in activities), 1),
             "kcal": round(sum(a.get("kcal") or 0 for a in activities)),
             "by_type": dict(types),
         },
         "rows": rows,
     })
+
+
+# ---------- strength training (export files from gym apps, e.g. Hevy) ----------
+
+@tool
+def get_strength_workouts(start_date: str | None = None, end_date: str | None = None,
+                          source: str | None = None, offset: int = 0) -> dict:
+    """Gym workouts from imported app exports (e.g. Hevy), newest first: duration, working sets,
+    volume and exercises. Default the last 90 days. source limits it to one app."""
+    workouts, meta = strength_workouts(source)
+    end = check(end_date) or today()
+    start = check(start_date) or shift(end, -89)
+    rows = [strength.workout_row(w) for w in workouts if within(w["date"], start, end)]
+    return page(rows, offset, start=start, end=end, **meta)
+
+
+@tool
+def get_exercise_progress(exercise: str, start_date: str | None = None, end_date: str | None = None,
+                          source: str | None = None, offset: int = 0) -> dict:
+    """One exercise per session, newest first: top set, best estimated 1RM (Epley) and volume. For
+    assisted exercises (e.g. Hevy's '(Assisted)') weight is the help given, so less is progress.
+    exercise may be a unique part of the name."""
+    workouts, meta = strength_workouts(source)
+    name = strength.find_exercise(workouts, exercise)
+    start, end = check(start_date), check(end_date)
+    rows = [r for w in workouts if within(w["date"], start, end) and (r := strength.progress_row(w, name))]
+    assisted = any(st["assisted"] for w in workouts for st in w["sets"] if st["exercise"] == name)
+    return page(rows, offset, exercise=name, assisted=assisted, **meta)
+
+
+@tool
+def get_weekly_strength_summary(weeks: int = 12, source: str | None = None, offset: int = 0) -> dict:
+    """Sessions, working sets, volume and sets per muscle group for each ISO week, newest first."""
+    weeks = min(max(weeks, 1), 104)
+    workouts, meta = strength_workouts(source)
+    rows = strength.weekly(workouts, weeks, date.today())
+    return page(rows, offset, **meta)
+
+
+@tool
+def get_import_overview(source: str) -> dict:
+    """One imported app export (e.g. "hevy"): which file and definition are used, what it covers,
+    parse warnings, and exercises or set types left unmapped. get_data_overview lists the sources."""
+    broken = imports.problems()
+    if source in broken:
+        raise ValueError(f"The definition of {source!r} can't be used: {broken[source]}")
+    if source not in imports.names():
+        raise ValueError(f"Unknown source {source!r}. Known: {', '.join(imports.names())}.")
+    src = imports.get(source)
+    if src is None:
+        raise RuntimeError(imports.where(source))
+    info = src.info()
+    warnings = info.pop("warnings", [])
+    result = {"path": str(src.path), "kind": src.kind, **info, "warnings": warnings[:15], "source": src.name}
+    if len(warnings) > 15:
+        result["more_warnings"] = len(warnings) - 15
+    return result
 
 
 # ---------- every other metric ----------
@@ -748,8 +846,17 @@ def get_health_log(kind: Literal["blood_pressure", "hydration", "lifestyle", "ab
 
 @tool
 def get_data_overview() -> dict:
-    """Whether live Garmin is ready and what the export covers. Call this first."""
+    """Whether live Garmin is ready, what the export covers, and which other apps' exports (e.g.
+    hevy) are loaded. Call this first."""
     result = {"today": today(), "live": _live.status() if _live else "off"}
+    for src in imports.available():
+        try:
+            info = src.info()
+            result[src.name] = {k: info[k] for k in (src.unit, "from", "to")}
+        except (OSError, ValueError) as e:
+            result[src.name] = {"error": str(e)}
+    if imports.problems():  # kept apart: a broken name must not overwrite another key
+        result["import_problems"] = imports.problems()
     src = export()
     if src is None:
         return result | {"export": "none configured"}
@@ -775,7 +882,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export", help="Garmin export zip or folder, used as fallback (or set GARMIN_EXPORT)")
     parser.add_argument("--no-live", action="store_true", help="read only the export")
+    parser.add_argument("--http", action="store_true",
+                        help="web mode: serve over HTTP with a secret key instead of stdio")
+    parser.add_argument("--port", type=int, default=8765, help="web mode port (default 8765)")
+    parser.add_argument("--public-host", help="web mode: your tunnel's hostname, e.g. mac.example.ts.net")
     args = parser.parse_args()
+    if args.public_host and ("/" in args.public_host or "*" in args.public_host):
+        parser.error("--public-host is a bare hostname, without https:// or a path")
     if args.export:
         os.environ["GARMIN_EXPORT"] = args.export
     export()  # fail at startup if the export path is wrong
@@ -783,7 +896,10 @@ def main() -> None:
         _live = LiveSource()
     elif _source is None:
         parser.error("--no-live needs --export (or GARMIN_EXPORT)")
-    mcp.run()
+    if args.http:
+        web.serve(mcp, args.port, args.public_host)
+    else:
+        mcp.run()
 
 
 if __name__ == "__main__":

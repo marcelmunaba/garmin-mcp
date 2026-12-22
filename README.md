@@ -34,6 +34,120 @@ long history. If the app cannot find `uv`, use the full path from `which uv`.
 `get_weekly_overview` gives seven days of steps, resting HR, stress, body battery, sleep and
 activity in one call.
 
+## Use it from claude.ai and your phone
+
+The local setup above stays as it is. Web mode serves the same tools over HTTPS so that
+claude.ai can reach them. It runs on your Mac, so the Mac must be on and awake.
+
+This makes your health data reachable from the internet, protected by one secret key. Anyone
+who has the key can read everything the tools return.
+
+1. Install [Tailscale](https://tailscale.com/kb/1223/funnel) (Funnel is on the free plan and
+   marked beta). Tailscale's docs require the open source variant on macOS for Funnel:
+
+       brew install tailscale
+       sudo brew services start tailscale
+       tailscale up
+
+2. Publish the port, and note the `https://NAME.TAILNET.ts.net` address it prints:
+
+       tailscale funnel --bg 8765
+
+3. Start the server and leave it running (`caffeinate -i` stops the Mac idling to sleep):
+
+       cd /path/to/garmin-mcp
+       caffeinate -i uv run garmin-mcp --http --public-host NAME.TAILNET.ts.net \
+         --export /path/to/your-garmin-export.zip
+
+4. Copy the key, without printing it:
+
+       pbcopy < ~/.garmin-mcp/http_token
+
+5. In [Customize > Connectors](https://claude.ai/customize/connectors): **+ Add > Add custom
+   connector**, URL `https://NAME.TAILNET.ts.net/mcp`, sign-in **API key**, sent as an
+   `Authorization: Bearer` header. Connectors added there also work in the mobile app.
+
+To turn it off: `tailscale funnel reset`, and stop the server. To replace a leaked key: delete
+`~/.garmin-mcp/http_token`, restart the server and update the connector.
+
+## Snapshot dashboard for your phone
+
+`dashboard/index.html` is a Claude artifact page. In the Claude desktop app, **Sync** reads 90
+days through the local `garmin` server and saves daily numbers in the artifact's private
+storage. The same page on your phone shows that copy and lets you ask Claude about it. It
+saves no activity names, locations, weight or blood pressure.
+
+## Data from other apps (export files)
+
+Any app that exports its sets as a CSV file can be connected without code: a short definition
+file says which column is which. Exports go in `data/<source>/` (git-ignored, apart from
+`source.toml` and `muscle_map.json`) and are reread when they change; no network calls are
+made. Set `GARMIN_MCP_DATA` to keep the `data` folder somewhere else.
+
+`get_data_overview` lists the sources it found, and any definition it couldn't use under
+`import_problems`. `get_import_overview(source)` shows one file's coverage, parse warnings and
+anything left unmapped.
+
+Strength tools combine every source found; pass `source` to limit them to one:
+`get_strength_workouts`, `get_exercise_progress`, `get_weekly_strength_summary`.
+`get_weekly_overview` also shows sessions, sets and volume. A Garmin strength activity starting
+within 30 minutes of an imported session counts as one. Sessions from two apps are not matched
+with each other, so don't log the same workout in both.
+
+### Hevy (built in)
+
+Export your data from Hevy and save the CSV as `data/hevy/workouts.csv`, or set `HEVY_CSV`.
+Its definition is `src/garmin_mcp/imports/definitions/hevy.toml`. To change it (timezone,
+say), copy it to `data/hevy/source.toml` and edit the copy: yours replaces the built-in one.
+Muscle groups are in `data/hevy/muscle_map.json`; edit it to map new or custom exercises.
+
+Times are read as Europe/Berlin. Sessions are matched to Garmin by clock time, which also
+holds when watch and phone are both in another timezone.
+
+### Defining your own source
+
+Make a folder `data/<name>/` (lowercase letters, digits and `_`), put the export in it, and
+add `source.toml`. This example is made up; use your app's own column names:
+
+```toml
+label = "My Gym App"
+file = "export.csv"              # inside data/<name>/
+timezone = "Europe/Berlin"       # used when times have no offset; default UTC
+time_format = "%Y-%m-%d %H:%M"   # strptime codes, or "iso" (the default)
+delimiter = ","                  # default ","
+encoding = "utf-8-sig"           # default
+weight_unit = "lb"               # kg (default) or lb
+distance_unit = "mi"             # km (default), mi or m
+muscle_map = "muscle_map.json"   # optional: {"Squat": "legs", "Rowing": "cardio"}
+assisted_suffix = "(Assisted)"   # optional: names ending in it record help, not load
+max_hours = 6                    # longer sessions get no duration; default 6
+env_var = "MYGYM_CSV"            # optional: a variable that points at the file instead
+
+[columns]                        # field = "column name in the CSV"
+start = "Date"                   # required
+exercise = "Exercise Name"       # required
+workout_id = "Workout #"         # optional: groups rows into workouts; else title + start
+title = "Workout Name"
+end = "End"                      # or: workout_duration = "Duration" (workout_duration_unit = "min", "s" or "h")
+set_type = "Set Type"
+weight = "Weight"
+reps = "Reps"
+distance = "Distance"
+duration_seconds = "Seconds"
+rpe = "RPE"
+
+[set_types]                      # optional: the app's values -> normal, warmup, dropset, failure
+W = "warmup"
+D = "dropset"
+```
+
+Blank set types count as `normal`; values that aren't mapped show in `unmapped_set_types` and
+aren't counted as working sets. Mistakes in the file, such as an unknown setting, a missing
+column or a bad timezone, are reported instead of loading the source.
+
+Only strength sets can be defined this way for now. Another kind of data (nutrition, say)
+needs a reader in `src/garmin_mcp/imports/` and its own tools in `server.py`.
+
 ## Where data comes from
 
 | Request | Source |

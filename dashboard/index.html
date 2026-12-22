@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Health snapshot</title>
+<meta name="claude:search" content="A private dashboard of daily sleep, resting heart rate, steps, stress and activity time. Sync it from a local Garmin server in the Claude desktop app, then read the saved copy and ask questions about it on any device.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* layout: summary, five small charts in a responsive grid, then ask and data */
+:root{--bg:#f4f6f8;--card:#fff;--ink:#17202b;--muted:#5d6877;--line:#dde2e9;--series:#2a78d6;--accent:#1f5fae;--on-accent:#fff;--warn:#8a5a00;--font:system-ui,-apple-system,"Segoe UI",sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#111418;--card:#1a1f25;--ink:#e8ecf1;--muted:#9aa5b3;--line:#2c333c;--series:#3987e5;--accent:#7ab2f0;--on-accent:#0d1520;--warn:#e0ad4b}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#111418;--card:#1a1f25;--ink:#e8ecf1;--muted:#9aa5b3;--line:#2c333c;--series:#3987e5;--accent:#7ab2f0;--on-accent:#0d1520;--warn:#e0ad4b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font)}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px;display:flex;flex-direction:column;gap:16px}
+h1{font-size:24px;margin:0}h2{font-size:15px;margin:0}
+.muted{color:var(--muted);margin:0}.warn{color:var(--warn);margin:0}
+.bar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:8px 14px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button:disabled{opacity:.55;cursor:default}
+button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.big{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+svg{display:block;width:100%;height:110px;touch-action:pan-y}
+.read{font-size:13px;color:var(--muted);min-height:20px;font-variant-numeric:tabular-nums}
+textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;resize:vertical}
+#answer{white-space:pre-wrap;margin:10px 0 0}
+.scroll{overflow:auto;max-height:320px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:4px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Health snapshot</h1>
+    <p class="muted" id="when">Loading the saved copy…</p>
+  </header>
+  <div class="bar">
+    <button class="primary" id="sync" disabled>Sync from Garmin</button>
+    <span class="muted" id="status" role="status">Syncing works in the Claude app on the computer that runs your Garmin server.</span>
+  </div>
+  <div class="bar" id="ranges" hidden>
+    <button data-days="14">14 days</button><button data-days="30" aria-pressed="true">30 days</button><button data-days="91">90 days</button>
+  </div>
+  <div class="grid" id="charts"></div>
+  <section class="card" id="ask" hidden>
+    <h2>Ask about this data</h2>
+    <p class="muted">Claude reads the saved copy, not your watch.</p>
+    <textarea id="q" rows="2" placeholder="How has my sleep changed this month?" aria-label="Your question"></textarea>
+    <div class="bar"><button class="primary" id="go">Ask</button></div>
+    <p id="answer" aria-live="polite"></p>
+  </section>
+  <details class="card" id="data" hidden>
+    <summary>Daily numbers</summary>
+    <div class="scroll"><table><thead><tr><th>Date</th><th>Sleep h</th><th>Sleep score</th><th>Resting HR</th><th>Steps</th><th>Stress</th><th>Activity min</th></tr></thead><tbody id="rows"></tbody></table></div>
+  </details>
+  <div class="bar" id="remove" hidden><button id="delete">Delete saved copy</button><span class="muted">Removes the numbers stored with this page.</span></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const SERVER = "host:garmin", TOOL = "get_weekly_overview";
+const METRICS = [
+  {key:"sleep_h", name:"Sleep", unit:"h", bars:true},
+  {key:"resting_hr", name:"Resting heart rate", unit:"bpm"},
+  {key:"steps", name:"Steps", unit:"", bars:true, partial:true},
+  {key:"stress_avg", name:"Stress", unit:"", partial:true},
+  {key:"activity_min", name:"Activity", unit:"min", bars:true, zero:true, partial:true},
+];
+let snap = null, range = 30, docRef = null, history = [];
+
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const addDays = (s, n) => { const d = new Date(s + "T12:00"); d.setDate(d.getDate() + n); return iso(d); };
+const nice = s => new Date(s + "T12:00").toLocaleDateString(undefined, {day:"numeric", month:"short"});
+const fmt = (v, m) => v == null ? "no data" : (m.key === "sleep_h" ? v.toFixed(1) : Math.round(v).toLocaleString()) + (m.unit ? " " + m.unit : "");
+
+/* One row per calendar day in the chosen range, gaps included */
+function windowRows() {
+  const byDate = new Map(snap.days.map(d => [d.date, d]));
+  const end = snap.days[snap.days.length - 1].date;
+  return Array.from({length: range}, (_, i) => { const date = addDays(end, i - range + 1); return byDate.get(date) || {date}; });
+}
+const valueOf = (row, m) => row[m.key] ?? (m.zero && row.steps != null ? 0 : null);
+
+function chart(m, rows) {
+  const today = iso(new Date());
+  const vals = rows.map(r => valueOf(r, m));
+  const whole = vals.filter((v, i) => v != null && !(m.partial && rows[i].date === today));
+  const card = document.createElement("section");
+  card.className = "card";
+  const avg = whole.length ? whole.reduce((a, b) => a + b, 0) / whole.length : null;
+  card.innerHTML = `<div class="head"><h2></h2><span class="big"></span></div><div class="read"></div>`;
+  card.querySelector("h2").textContent = m.name;
+  card.querySelector(".big").textContent = fmt(avg, m);
+  const read = card.querySelector(".read");
+  const W = 400, H = 110, pad = 6;
+  const present = vals.filter(v => v != null);
+  if (!present.length) { read.textContent = "No data in this range."; return card; }
+  let lo = m.bars ? 0 : Math.min(...present), hi = Math.max(...present);
+  if (!m.bars) { const room = Math.max((hi - lo) * .15, 2); lo -= room; hi += room; }
+  if (hi === lo) hi = lo + 1;
+  const step = W / rows.length;
+  const x = i => i * step + step / 2;
+  const y = v => H - pad - (v - lo) / (hi - lo) * (H - 2 * pad);
+  let marks = "";
+  if (m.bars) {
+    const w = Math.max(step - 2, 1);
+    vals.forEach((v, i) => { if (v > 0) marks += `<rect x="${x(i) - w / 2}" y="${y(v)}" width="${w}" height="${H - pad - y(v)}" rx="${Math.min(3, w / 2)}" fill="var(--series)"/>`; });
+  } else {
+    let path = "", pen = "M";
+    vals.forEach((v, i) => { if (v == null) { pen = "M"; return; } path += `${pen}${x(i)},${y(v)} `; pen = "L"; });
+    marks = `<path d="${path}" fill="none" stroke="var(--series)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>`;
+    vals.forEach((v, i) => { if (v != null && vals[i-1] == null && vals[i+1] == null) marks += `<path d="M${x(i)},${y(v)}h0" stroke="var(--series)" stroke-width="6" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`; });
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `${m.name}, average ${fmt(avg, m)}. Daily numbers are in the table below.`);
+  svg.innerHTML = `<line x1="0" x2="${W}" y1="${H - pad}" y2="${H - pad}" stroke="var(--line)" vector-effect="non-scaling-stroke"/>${marks}<line class="hair" y1="0" y2="${H}" stroke="var(--muted)" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"/>`;
+  const rest = `${nice(rows[0].date)} to ${nice(rows[rows.length-1].date)} · low ${fmt(Math.min(...present), m)} · high ${fmt(Math.max(...present), m)}`;
+  read.textContent = rest;
+  const hair = svg.querySelector(".hair");
+  const point = e => {
+    const box = svg.getBoundingClientRect();
+    const i = Math.max(0, Math.min(rows.length - 1, Math.floor((e.clientX - box.left) / box.width * rows.length)));
+    hair.setAttribute("x1", x(i)); hair.setAttribute("x2", x(i)); hair.setAttribute("visibility", "visible");
+    read.textContent = `${nice(rows[i].date)}: ${fmt(vals[i], m)}${m.partial && rows[i].date === today ? " so far" : ""}`;
+  };
+  svg.addEventListener("pointermove", point);
+  svg.addEventListener("pointerdown", point);
+  svg.addEventListener("pointerleave", () => { hair.setAttribute("visibility", "hidden"); read.textContent = rest; });
+  card.insertBefore(svg, read);
+  return card;
+}
+
+function render() {
+  const has = !!(snap && snap.days && snap.days.length);
+  for (const id of ["ranges", "data", "remove"]) $(id).hidden = !has;
+  $("charts").replaceChildren();
+  $("rows").replaceChildren();
+  if (!has) { $("when").textContent = "Nothing saved yet. Open this page in the Claude app on your Mac and press Sync."; $("ask").hidden = true; return; }
+  $("when").textContent = `Last synced ${new Date(snap.syncedAt).toLocaleString()}. Data runs to ${nice(snap.days[snap.days.length-1].date)}.${snap.note ? " " + snap.note : ""}`;
+  const rows = windowRows();
+  for (const m of METRICS) $("charts").append(chart(m, rows));
+  for (const r of [...snap.days].reverse()) {
+    const tr = document.createElement("tr");
+    for (const v of [r.date, r.sleep_h, r.sleep_score, r.resting_hr, r.steps, r.stress_avg, r.activity_min]) {
+      const td = document.createElement("td"); td.textContent = v ?? ""; tr.append(td);
+    }
+    $("rows").append(tr);
+  }
+  $("ask").hidden = !askFn;
+}
+
+const PROBLEMS = {
+  server_not_connected: "Can't reach your Garmin server here. Sync in the Claude app on your Mac; if you are there, check that the garmin server is running.",
+  not_in_manifest: "This page wasn't allowed to use your Garmin server. Reload and choose Allow.",
+  approval_required: "Syncing needs your approval. Press Sync again and choose Allow.",
+  tool_error: "Your Garmin server returned an error. Quit Claude with Cmd+Q, reopen it, and sync again.",
+};
+
+async function sync(mcp) {
+  $("sync").disabled = true;
+  const today = iso(new Date());
+  const days = new Map((snap?.days || []).map(d => [d.date, d]));
+  const types = {};
+  let fellBack = false, got = 0;
+  try {
+    for (let n = 0; n < 13; n++) {
+      $("status").textContent = `Reading week ${n + 1} of 13. The first sync takes a minute or two.`;
+      const result = await mcp.callTool(SERVER, TOOL, {week_start: addDays(today, -90 + n * 7)}, {cache: false});
+      let week = result.payload ?? result.content?.[0]?.text;
+      if (typeof week === "string") week = JSON.parse(week);
+      if (week.result) week = typeof week.result === "string" ? JSON.parse(week.result) : week.result;
+      if (Object.values(week.source || {}).includes("export")) fellBack = true;
+      for (const [k, v] of Object.entries(week.activities?.by_type || {})) types[k] = (types[k] || 0) + v;
+      for (const r of week.rows || []) {
+        const clean = {date: r.date};
+        for (const k of ["sleep_h", "sleep_score", "resting_hr", "steps", "stress_avg", "activity_min"]) if (r[k] != null) clean[k] = r[k];
+        if (Object.keys(clean).length > 1) { days.set(r.date, clean); got++; }
+      }
+    }
+    if (!got) throw {code: "empty"};
+    const cutoff = addDays(today, -90);
+    const next = {syncedAt: Date.now(), types, note: fellBack ? "Some weeks came from your older export because live Garmin wasn't available." : "",
+                  days: [...days.values()].filter(d => d.date >= cutoff).sort((a, b) => a.date.localeCompare(b.date))};
+    snap = next; render();
+    if (!docRef) { $("status").textContent = "Read your data, but this view can't save it, so your phone won't see it."; return; }
+    try { await docRef.set(next); $("status").textContent = "Synced and saved."; }
+    catch { $("status").textContent = "Read your data, but saving failed. Press Sync to try again."; }
+  } catch (e) {
+    $("status").textContent = e.code === "empty" ? "Garmin returned no data, so the saved copy is unchanged." : (PROBLEMS[e.code] || "Sync stopped. The saved copy is unchanged. Try again in a few minutes.");
+  } finally { $("sync").disabled = false; }
+}
+
+let askFn = null;
+function prompt(question) {
+  const cols = ["date", "sleep_h", "sleep_score", "resting_hr", "steps", "stress_avg", "activity_min"];
+  const csv = [cols.join(","), ...snap.days.map(d => cols.map(c => d[c] ?? "").join(","))].join("\n");
+  const context = `You answer questions about one person's own watch data. Use only the data below, give dates and numbers, say when the data can't answer, and don't diagnose. Reply in plain text without Markdown. Today is ${iso(new Date())}; today's row is incomplete. Blank means no record. Activity counts by type over the period: ${JSON.stringify(snap.types || {})}\n\n${csv}`;
+  return [{role: "user", content: context}, {role: "assistant", content: "Ready."}, ...history, {role: "user", content: question}];
+}
+async function ask() {
+  const question = $("q").value.trim();
+  if (!question || !snap) return;
+  $("go").disabled = true; $("answer").textContent = "Thinking…";
+  try {
+    const res = await askFn(prompt(question), {cache: false, onText: ({text}) => { $("answer").textContent = text; }});
+    $("answer").textContent = res.text;
+    history = [...history, {role: "user", content: question}, {role: "assistant", content: res.text}].slice(-6);
+  } catch (e) {
+    $("answer").textContent = e.code === "rate_limited" ? "You've hit a usage limit. Try again later." : "Claude couldn't answer just now. Try again.";
+  } finally { $("go").disabled = false; }
+}
+
+$("ranges").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  range = Number(b.dataset.days);
+  for (const o of $("ranges").children) o.setAttribute("aria-pressed", String(o === b));
+  render();
+});
+$("go").addEventListener("click", ask);
+let armed = false;
+$("delete").addEventListener("click", async () => {
+  if (!armed) { armed = true; $("delete").textContent = "Press again to delete"; setTimeout(() => { armed = false; $("delete").textContent = "Delete saved copy"; }, 4000); return; }
+  armed = false; $("delete").textContent = "Delete saved copy";
+  try { await docRef?.delete(); snap = null; history = []; $("answer").textContent = ""; render(); }
+  catch { $("status").textContent = "Couldn't delete the saved copy. Try again."; }
+});
+
+async function start() {
+  const use = async name => window.claude?.use ? await window.claude.use(name) : null;
+  use("sample").then(s => { askFn = s; if (snap) $("ask").hidden = !s; });
+  const [db, user] = await Promise.all([use("db"), use("user")]);
+  const id = user ? await user.id() : null;
+  if (db && id) {
+    docRef = db.doc(`data/users/${id}/latest`);
+    docRef.onSnapshot(s => { if (s.exists) { snap = s.data(); render(); } else if (!s.metadata?.fromCache) { snap = null; render(); } },
+                      () => { $("when").textContent = "Couldn't load the saved copy. Reload to try again."; });
+  } else {
+    $("when").textContent = "Open this page signed in to Claude to see your saved copy.";
+  }
+  const mcp = await use("mcp");
+  if (mcp) { $("sync").disabled = false; $("status").textContent = "Press Sync on the Mac that runs your Garmin server."; $("sync").onclick = () => sync(mcp); }
+}
+start();
+</script>
+</body>
+</html>
