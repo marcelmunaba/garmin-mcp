@@ -1,0 +1,9 @@
+"title","start_time","end_time","description","exercise_title","superset_id","exercise_notes","set_index","set_type","weight_kg","reps","distance_km","duration_seconds","rpe"
+"Push","16 Dec 2026, 14:29","16 Dec 2026, 15:29","","Bench Press (Barbell)",,"",0,"warmup",20,10,,,
+"Push","16 Dec 2026, 14:29","16 Dec 2026, 15:29","","Bench Press (Barbell)",,"",1,"normal",40,10,,,
+"Push","16 Dec 2026, 14:29","16 Dec 2026, 15:29","","Bench Press (Barbell)",,"",2,"normal",50,3,,,
+"Push","16 Dec 2026, 14:29","16 Dec 2026, 15:29","","Pull Up (Assisted)",,"",0,"normal",20,8,,,
+"Push","16 Dec 2026, 14:29","16 Dec 2026, 15:29","","Treadmill",,"",0,"normal",,,1.5,10,
+"Forgot to stop","4 Jan 2026, 19:36","19 Jan 2026, 20:37","","Knee Raise ",,"",0,"normal",,12,,,
+"Forgot to stop","4 Jan 2026, 19:36","19 Jan 2026, 20:37","","Pull Up (Assisted)",,"",0,"normal",25,6,,,
+"Forgot to stop","4 Jan 2026, 19:36","19 Jan 2026, 20:37","","Spinning",,"",0,"normal",,,,25,

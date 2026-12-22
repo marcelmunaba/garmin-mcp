@@ -1,0 +1,25 @@
+# Hevy's workout CSV export, from the app's settings. One row per set.
+# Copy this file to data/hevy/source.toml to change anything (timezone, muscle map, ...).
+label = "Hevy"
+kind = "strength"
+file = "workouts.csv"           # inside data/hevy/
+env_var = "HEVY_CSV"            # or point this variable at the file
+timezone = "Europe/Berlin"      # the export has no timezone
+time_format = "%d %b %Y, %H:%M" # 16 Dec 2026, 14:29
+weight_unit = "kg"
+distance_unit = "km"
+assisted_suffix = "(Assisted)"  # weight on these is help, so less is progress
+muscle_map = "muscle_map.json"  # exercise -> muscle group, inside data/hevy/
+max_hours = 6                   # a longer session means the workout was never ended
+
+[columns]
+title = "title"
+start = "start_time"
+end = "end_time"
+exercise = "exercise_title"
+set_type = "set_type"
+weight = "weight_kg"
+reps = "reps"
+distance = "distance_km"
+duration_seconds = "duration_seconds"
+rpe = "rpe"

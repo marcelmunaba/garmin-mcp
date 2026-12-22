@@ -4,3 +4,7 @@
 __pycache__/
 *.zip
 DI_CONNECT/
+# personal exports from other apps; definitions and mapping files stay in git
+data/*/*
+!data/*/source.toml
+!data/*/muscle_map.json
