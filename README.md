@@ -1,4 +1,4 @@
-# garmin-mcp
+# garmind
 
 A read-only [MCP](https://modelcontextprotocol.io) server for your own Garmin data. It lets
 Claude, or another AI app that supports MCP, answer questions like "How did I sleep this week?"
@@ -22,12 +22,12 @@ server on your own computer instead, follow the steps below.
 ## Quick start
 
 You need a Garmin account and [uv](https://docs.astral.sh/uv/), which installs Python 3.12+ if
-needed. `/path/to/garmin-mcp` below is wherever you put this repository.
+needed. `/path/to/garmind` below is wherever you put this repository.
 
 1. Get the code and log in once:
 
-       git clone https://github.com/marcelmunaba/garmin-mcp.git
-       cd garmin-mcp
+       git clone https://github.com/marcelmunaba/garmind.git
+       cd garmind
        uv run python scripts/login.py
 
    Type your password only into that prompt. It isn't saved; the session tokens go to
@@ -40,14 +40,14 @@ needed. `/path/to/garmin-mcp` below is wherever you put this repository.
          "mcpServers": {
            "garmin": {
              "command": "uv",
-             "args": ["run", "--directory", "/path/to/garmin-mcp", "garmin-mcp"]
+             "args": ["run", "--directory", "/path/to/garmind", "garmin-mcp"]
            }
          }
        }
 
    For Claude Code:
 
-       claude mcp add garmin -- uv run --directory /path/to/garmin-mcp garmin-mcp
+       claude mcp add garmin -- uv run --directory /path/to/garmind garmin-mcp
 
    Cursor, VS Code, LM Studio and other apps that run local MCP servers take the same command and
    arguments in their own MCP settings.
