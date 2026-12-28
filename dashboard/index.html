@@ -160,10 +160,10 @@ function render() {
 }
 
 const PROBLEMS = {
-  server_not_connected: "Can't reach your Garmin server here. Sync in the Claude app on your Mac; if you are there, check that the garmin server is running.",
+  server_not_connected: "Can't reach your Garmin server here. Sync in the Claude app on the computer that runs it; if you are there, check that the garmin server is running.",
   not_in_manifest: "This page wasn't allowed to use your Garmin server. Reload and choose Allow.",
   approval_required: "Syncing needs your approval. Press Sync again and choose Allow.",
-  tool_error: "Your Garmin server returned an error. Quit Claude with Cmd+Q, reopen it, and sync again.",
+  tool_error: "Your Garmin server returned an error. Quit Claude completely, reopen it, and sync again.",
 };
 
 async function sync(mcp) {
@@ -248,7 +248,7 @@ async function start() {
     $("when").textContent = "Open this page signed in to Claude to see your saved copy.";
   }
   const mcp = await use("mcp");
-  if (mcp) { $("sync").disabled = false; $("status").textContent = "Press Sync on the Mac that runs your Garmin server."; $("sync").onclick = () => sync(mcp); }
+  if (mcp) { $("sync").disabled = false; $("status").textContent = "Press Sync on the computer that runs your Garmin server."; $("sync").onclick = () => sync(mcp); }
 }
 start();
 </script>
