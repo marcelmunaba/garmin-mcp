@@ -1,7 +1,7 @@
 # garmin-mcp
 
-A read-only [MCP](https://modelcontextprotocol.io) server for your own Garmin data. It lets an
-assistant such as Claude answer questions like "How did I sleep this week?" or "Is my resting
+A read-only [MCP](https://modelcontextprotocol.io) server for your own Garmin data. It lets
+Claude, or another AI app that supports MCP, answer questions like "How did I sleep this week?" or "Is my resting
 heart rate going down?"
 
 - **Live data** from Garmin Connect: sleep, HRV, resting heart rate, stress, body battery,
@@ -12,6 +12,16 @@ heart rate going down?"
 
 What the tools return is sent to the assistant as part of the chat. This is an unofficial
 project, not connected with Garmin.
+
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=garmin&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJnaXQraHR0cHM6Ly9naXRodWIuY29tL21hcmNlbG11bmFiYS9nYXJtaW4tbWNwIiwiZ2FybWluLW1jcCJdfQ%3D%3D)
+[![Add to VS Code](https://img.shields.io/badge/Add_to-VS_Code-0098FF)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522garmin%2522%252C%2522command%2522%253A%2522uvx%2522%252C%2522args%2522%253A%255B%2522--from%2522%252C%2522git%252Bhttps%253A%252F%252Fgithub.com%252Fmarcelmunaba%252Fgarmin-mcp%2522%252C%2522garmin-mcp%2522%255D%257D)
+[![Add to LM Studio](https://files.lmstudio.ai/deeplink/mcp-install-light.svg)](https://lmstudio.ai/install-mcp?name=garmin&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJnaXQraHR0cHM6Ly9naXRodWIuY29tL21hcmNlbG11bmFiYS9nYXJtaW4tbWNwIiwiZ2FybWluLW1jcCJdfQ%3D%3D)
+[![Add to Claude](https://img.shields.io/badge/Add_to-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Garmin)
+
+- **Cursor, VS Code and LM Studio** run the server on your computer. Do step 1 below first, so it
+  can reach your Garmin account.
+- **Claude** on the web, desktop and phone needs [your own deployed server](docs/deploy.md), whose
+  address you enter after clicking. To run it locally in the desktop app, use step 2 instead.
 
 ## Quick start
 
@@ -27,7 +37,8 @@ needed. `/path/to/garmin-mcp` below is wherever you put this repository.
    Type your password only into that prompt. It isn't saved; the session tokens go to
    `~/.garmin-mcp/`.
 
-2. Add the server to your MCP client. For the Claude desktop app, open Settings > Developer >
+2. Add the server to your AI app, with a button above or by hand. The buttons run the code from
+   GitHub; use the settings below if you want this folder's `data/` included. For the Claude desktop app, open Settings > Developer >
    Edit Config:
 
        {
@@ -43,9 +54,11 @@ needed. `/path/to/garmin-mcp` below is wherever you put this repository.
 
        claude mcp add garmin -- uv run --directory /path/to/garmin-mcp garmin-mcp
 
-   If the client can't find `uv`, use the full path from `which uv`.
+   Other apps that run local MCP servers take the same command and arguments.
 
-3. Restart the client and ask about your week.
+   If the app can't find `uv`, use the full path from `which uv`.
+
+3. Restart the app and ask about your week.
 
 ## Options
 
@@ -97,7 +110,8 @@ server stops calling Garmin for 15 minutes. The first 14-day request makes 14 ca
 
 - **[Deploy it to your own server](docs/deploy.md):** run it on an always-on Ubuntu machine and
   use it from Claude on the web, desktop and phone, even when your own computer is off. Sign-in
-  goes through GitHub and lets in one account only.
+  goes through GitHub and lets in one account only. Other AI apps, such as ChatGPT, can be allowed
+  too.
 - **[Add complementary data sources](docs/import-data.md):** combine your Garmin data with
   exports from other apps. A short definition file tells the server which column is which, so
   you don't need to write code. A definition for Hevy is included as a ready-made example. For
