@@ -1,152 +1,71 @@
 # garmin-mcp
 
-A local, read-only MCP server for your own Garmin data, so an assistant such as Claude can
-answer questions about your health and training. What the tools return is sent to the
-assistant as part of the chat.
+A read-only [MCP](https://modelcontextprotocol.io) server for your own Garmin data. It lets an
+assistant such as Claude answer questions like "How did I sleep this week?" or "Is my resting
+heart rate going down?"
 
-## Setup
+- **Live data** from Garmin Connect: sleep, HRV, resting heart rate, stress, body battery,
+  steps, activities, training status and more.
+- **Long history** from Garmin's data export, if you have one.
+- **Strength sets** from other apps' CSV exports, matched with your Garmin activities.
+- **Read-only:** no tool can change or delete anything in your Garmin account.
 
-In the commands below, `/path/to/garmin-mcp` means the folder that holds this README.
-Needs [uv](https://docs.astral.sh/uv/); it installs Python 3.12+ if needed.
+What the tools return is sent to the assistant as part of the chat. This is an unofficial
+project, not connected with Garmin.
 
-Log in once:
+## Quick start
 
-    cd /path/to/garmin-mcp
-    uv run python scripts/login.py
+You need a Garmin account and [uv](https://docs.astral.sh/uv/), which installs Python 3.12+ if
+needed. `/path/to/garmin-mcp` below is wherever you put this repository.
 
-Type your password only into that prompt. Session tokens go to `~/.garmin-mcp/`.
+1. Get the code and log in once:
 
-Then add the server in the Claude desktop app (Settings > Developer > Edit Config):
+       git clone https://github.com/marcelmunaba/garmin-mcp.git
+       cd garmin-mcp
+       uv run python scripts/login.py
 
-    {
-      "mcpServers": {
-        "garmin": {
-          "command": "uv",
-          "args": ["run", "--directory", "/path/to/garmin-mcp", "garmin-mcp",
-                   "--export", "/path/to/your-garmin-export.zip"]
-        }
-      }
-    }
+   Type your password only into that prompt. It isn't saved; the session tokens go to
+   `~/.garmin-mcp/`.
 
-`--export` is optional: it is the zip from Garmin's data export, used as a fallback and for
-long history. If the app cannot find `uv`, use the full path from `which uv`.
+2. Add the server to your MCP client. For the Claude desktop app, open Settings > Developer >
+   Edit Config:
 
-`get_weekly_overview` gives seven days of steps, resting HR, stress, body battery, sleep and
-activity in one call.
+       {
+         "mcpServers": {
+           "garmin": {
+             "command": "uv",
+             "args": ["run", "--directory", "/path/to/garmin-mcp", "garmin-mcp"]
+           }
+         }
+       }
 
-## Use it from claude.ai and your phone
+   For Claude Code:
 
-The local setup above stays as it is. Web mode serves the same tools over HTTPS so that
-claude.ai can reach them. It runs on your Mac, so the Mac must be on and awake.
+       claude mcp add garmin -- uv run --directory /path/to/garmin-mcp garmin-mcp
 
-This makes your health data reachable from the internet, protected by one secret key. Anyone
-who has the key can read everything the tools return.
+   If the client can't find `uv`, use the full path from `which uv`.
 
-1. Install [Tailscale](https://tailscale.com/kb/1223/funnel) (Funnel is on the free plan and
-   marked beta). Tailscale's docs require the open source variant on macOS for Funnel:
+3. Restart the client and ask about your week.
 
-       brew install tailscale
-       sudo brew services start tailscale
-       tailscale up
+## Options
 
-2. Publish the port, and note the `https://NAME.TAILNET.ts.net` address it prints:
+| Option | What it does |
+|---|---|
+| `--export PATH` | Reads Garmin's data export (zip or folder), for long history and as a fallback. `GARMIN_EXPORT` does the same |
+| `--no-live` | Uses only the export and never contacts Garmin |
+| `--http`, `--port` | Serves over HTTP on 127.0.0.1, protected by a key, instead of stdio. Used by the deployment below |
+| `GARMIN_MCP_DATA` | Folder for other apps' exports; default `data/` |
 
-       tailscale funnel --bg 8765
+## Tools
 
-3. Start the server and leave it running (`caffeinate -i` stops the Mac idling to sleep):
-
-       cd /path/to/garmin-mcp
-       caffeinate -i uv run garmin-mcp --http --public-host NAME.TAILNET.ts.net \
-         --export /path/to/your-garmin-export.zip
-
-4. Copy the key, without printing it:
-
-       pbcopy < ~/.garmin-mcp/http_token
-
-5. In [Customize > Connectors](https://claude.ai/customize/connectors): **+ Add > Add custom
-   connector**, URL `https://NAME.TAILNET.ts.net/mcp`, sign-in **API key**, sent as an
-   `Authorization: Bearer` header. Connectors added there also work in the mobile app.
-
-To turn it off: `tailscale funnel reset`, and stop the server. To replace a leaked key: delete
-`~/.garmin-mcp/http_token`, restart the server and update the connector.
-
-## Snapshot dashboard for your phone
-
-`dashboard/index.html` is a Claude artifact page. In the Claude desktop app, **Sync** reads 90
-days through the local `garmin` server and saves daily numbers in the artifact's private
-storage. The same page on your phone shows that copy and lets you ask Claude about it. It
-saves no activity names, locations, weight or blood pressure.
-
-## Data from other apps (export files)
-
-Any app that exports its sets as a CSV file can be connected without code: a short definition
-file says which column is which. Exports go in `data/<source>/` (git-ignored, apart from
-`source.toml` and `muscle_map.json`) and are reread when they change; no network calls are
-made. Set `GARMIN_MCP_DATA` to keep the `data` folder somewhere else.
-
-`get_data_overview` lists the sources it found, and any definition it couldn't use under
-`import_problems`. `get_import_overview(source)` shows one file's coverage, parse warnings and
-anything left unmapped.
-
-Strength tools combine every source found; pass `source` to limit them to one:
-`get_strength_workouts`, `get_exercise_progress`, `get_weekly_strength_summary`.
-`get_weekly_overview` also shows sessions, sets and volume. A Garmin strength activity starting
-within 30 minutes of an imported session counts as one. Sessions from two apps are not matched
-with each other, so don't log the same workout in both.
-
-### Hevy (built in)
-
-Export your data from Hevy and save the CSV as `data/hevy/workouts.csv`, or set `HEVY_CSV`.
-Its definition is `src/garmin_mcp/imports/definitions/hevy.toml`. To change it (timezone,
-say), copy it to `data/hevy/source.toml` and edit the copy: yours replaces the built-in one.
-Muscle groups are in `data/hevy/muscle_map.json`; edit it to map new or custom exercises.
-
-Times are read as Europe/Berlin. Sessions are matched to Garmin by clock time, which also
-holds when watch and phone are both in another timezone.
-
-### Defining your own source
-
-Make a folder `data/<name>/` (lowercase letters, digits and `_`), put the export in it, and
-add `source.toml`. This example is made up; use your app's own column names:
-
-```toml
-label = "My Gym App"
-file = "export.csv"              # inside data/<name>/
-timezone = "Europe/Berlin"       # used when times have no offset; default UTC
-time_format = "%Y-%m-%d %H:%M"   # strptime codes, or "iso" (the default)
-delimiter = ","                  # default ","
-encoding = "utf-8-sig"           # default
-weight_unit = "lb"               # kg (default) or lb
-distance_unit = "mi"             # km (default), mi or m
-muscle_map = "muscle_map.json"   # optional: {"Squat": "legs", "Rowing": "cardio"}
-assisted_suffix = "(Assisted)"   # optional: names ending in it record help, not load
-max_hours = 6                    # longer sessions get no duration; default 6
-env_var = "MYGYM_CSV"            # optional: a variable that points at the file instead
-
-[columns]                        # field = "column name in the CSV"
-start = "Date"                   # required
-exercise = "Exercise Name"       # required
-workout_id = "Workout #"         # optional: groups rows into workouts; else title + start
-title = "Workout Name"
-end = "End"                      # or: workout_duration = "Duration" (workout_duration_unit = "min", "s" or "h")
-set_type = "Set Type"
-weight = "Weight"
-reps = "Reps"
-distance = "Distance"
-duration_seconds = "Seconds"
-rpe = "RPE"
-
-[set_types]                      # optional: the app's values -> normal, warmup, dropset, failure
-W = "warmup"
-D = "dropset"
-```
-
-Blank set types count as `normal`; values that aren't mapped show in `unmapped_set_types` and
-aren't counted as working sets. Mistakes in the file, such as an unknown setting, a missing
-column or a bad timezone, are reported instead of loading the source.
-
-Only strength sets can be defined this way for now. Another kind of data (nutrition, say)
-needs a reader in `src/garmin_mcp/imports/` and its own tools in `server.py`.
+| Area | Tools |
+|---|---|
+| Start here | `get_data_overview`, `get_weekly_overview` |
+| Health | `get_sleep`, `get_hrv`, `get_resting_hr`, `get_stress`, `get_body_battery`, `get_body_composition`, `get_daily_summary`, `get_health_log` |
+| Activities and training | `get_activities`, `get_activity`, `get_activity_stats`, `get_training_status`, `get_personal_records`, `get_gear` |
+| Long-term trends | `get_trend` |
+| Strength | `get_strength_workouts`, `get_exercise_progress`, `get_weekly_strength_summary`, `get_import_overview` |
+| Anything else | `list_metrics` and `read_metric` reach most other Garmin readings, with location and identity removed |
 
 ## Where data comes from
 
@@ -169,12 +88,24 @@ Metrics your watch does not record come back empty.
 
 ## Being gentle with Garmin
 
-This uses the unofficial `garminconnect` library, which can break when Garmin changes things
+This uses the unofficial [garminconnect](https://pypi.org/project/garminconnect/) library, which can break when Garmin changes things
 and is a terms-of-service grey area. Results are cached in `~/.garmin-mcp/cache/` (15 minutes
 for recent days, 30 days for older ones), requests are spaced out, and after an HTTP 429 the
 server stops calling Garmin for 15 minutes. The first 14-day request makes 14 calls.
 
-## Tests
+## Going further
+
+- **[Deploy it to your own server](docs/deploy.md):** run it on an always-on Ubuntu machine and
+  use it from Claude on the web, desktop and phone, even when your own computer is off. Sign-in
+  goes through GitHub and lets in one account only.
+- **[Add complementary data sources](docs/import-data.md):** combine your Garmin data with
+  exports from other apps. A short definition file tells the server which column is which, so
+  you don't need to write code. A definition for Hevy is included as a ready-made example. For
+  now this covers strength training exports in CSV format.
+
+## Development
 
     uv run pytest
-    uv run python tests/smoke.py /path/to/export.zip
+    uv run python tests/smoke.py /path/to/export.zip   # optional, against a real export
+
+The sign-in proxy used for deployment has its own project and tests in `deploy/proxy`.

@@ -1,0 +1,15 @@
+[project]
+name = "garmin-proxy"
+version = "0.1.0"
+description = "GitHub sign-in, limited to one account, in front of garmin-mcp's web mode"
+requires-python = ">=3.12"
+dependencies = ["fastmcp>=4.2.11,<5", "python-multipart"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = [".", "../../src"]

@@ -1,0 +1,30 @@
+[Unit]
+Description=Garmin MCP server (local web mode)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=garmin-mcp
+WorkingDirectory=/opt/garmin-mcp
+Environment=PYTHONPATH=/opt/garmin-mcp/src PYTHONDONTWRITEBYTECODE=1 GARMIN_MCP_DATA=/var/lib/garmin-mcp/data
+ExecStart=/opt/garmin-mcp/.venv/bin/python -m garmin_mcp.server --http --port 8765
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=yes
+CapabilityBoundingSet=
+MemoryMax=1G
+ReadWritePaths=/var/lib/garmin-mcp
+
+[Install]
+WantedBy=multi-user.target

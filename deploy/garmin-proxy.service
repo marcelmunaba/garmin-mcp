@@ -1,0 +1,33 @@
+[Unit]
+Description=GitHub sign-in in front of the Garmin MCP server
+After=network-online.target garmin-mcp.service
+Wants=network-online.target garmin-mcp.service
+ConditionPathExists=/var/lib/garmin-mcp/.garmin-proxy/config.json
+
+[Service]
+User=garmin-mcp
+WorkingDirectory=/opt/garmin-mcp/deploy/proxy
+Environment=PYTHONPATH=/opt/garmin-mcp/src PYTHONDONTWRITEBYTECODE=1 GARMIN_MCP_DATA=/var/lib/garmin-mcp/data
+ExecStart=/opt/garmin-mcp/.venv-proxy/bin/python garmin_proxy.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=yes
+CapabilityBoundingSet=
+MemoryMax=1G
+# The internet-facing half: it can save uploads and sign-ins, and cannot see the Garmin login.
+ReadWritePaths=/var/lib/garmin-mcp/data /var/lib/garmin-mcp/.local
+InaccessiblePaths=-/var/lib/garmin-mcp/.garmin-mcp/garmin_tokens.json -/var/lib/garmin-mcp/.garmin-mcp/cache
+
+[Install]
+WantedBy=multi-user.target
