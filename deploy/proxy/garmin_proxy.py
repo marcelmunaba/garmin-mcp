@@ -25,6 +25,13 @@ PORT = 8766
 CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 
 
+def check_callback(url: str) -> str:
+    """Another AI app's sign-in address: one exact https URL, since sign-ins are sent there."""
+    if not url.startswith("https://") or any(c in url for c in "*?#@ ") or url.count("/") < 3:
+        raise ValueError(f"{url!r} must be one exact https:// address, without wildcards")
+    return url
+
+
 class OneAccount(GitHubProvider):
     """A valid GitHub login is not enough: the numeric user ID must match, on every request."""
 
@@ -52,7 +59,7 @@ def build(config: dict, client_secret: str, signing_key: str, backend_key: str,
         base_url=config["public_url"].rstrip("/"),
         jwt_signing_key=signing_key,
         required_scopes=["read:user"],
-        allowed_client_redirect_uris=[CLAUDE_CALLBACK],
+        allowed_client_redirect_uris=[CLAUDE_CALLBACK, *map(check_callback, config.get("extra_callbacks", []))],
         cache_ttl_seconds=300,
         **auth_options,
     )

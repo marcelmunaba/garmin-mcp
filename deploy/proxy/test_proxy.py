@@ -163,3 +163,36 @@ def test_unknown_host_is_refused(site):
     r = site.post("/mcp", headers=JSON | {"Authorization": f"Bearer {token}", "Host": "evil.example"},
                   json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert r.status_code in (403, 421)
+
+
+CHATGPT = "https://chatgpt.com/connector_platform_oauth_redirect"
+
+
+def built(**config):
+    return garmin_proxy.build({"public_url": f"https://{HOST}", "github_client_id": "id",
+                               "allowed_user_id": ME} | config, "secret", "signing-key-for-tests-only",
+                              "key", client_storage=MemoryStore()).http_app(path="/mcp", stateless_http=True)
+
+
+@pytest.mark.parametrize("extra, status", [([], 400), ([CHATGPT], 201)])
+def test_other_apps_only_when_allowed(extra, status):
+    with TestClient(built(extra_callbacks=extra), base_url=f"https://{HOST}") as client:
+        assert register(client, CHATGPT).status_code == status
+        assert register(client).status_code == 201
+        assert register(client, CHATGPT + "/other").status_code == 400
+
+
+@pytest.mark.parametrize("bad", ["http://a.example/cb", "https://*.example/cb", "https://a.example", "https://"])
+def test_loose_callbacks_are_rejected(bad):
+    with pytest.raises(ValueError):
+        built(extra_callbacks=[bad])
+
+
+def test_allow_callback_keeps_the_other_settings(tmp_path, monkeypatch):
+    import configure
+    monkeypatch.setattr(configure, "CONFIG_DIR", tmp_path)
+    (tmp_path / "config.json").write_text(json.dumps({"allowed_user_id": ME}))
+    monkeypatch.setattr("sys.argv", ["configure.py", "--allow-callback", CHATGPT])
+    configure.main()
+    assert json.loads((tmp_path / "config.json").read_text()) == {
+        "allowed_user_id": ME, "extra_callbacks": [CHATGPT]}

@@ -1,8 +1,8 @@
 # garmin-mcp
 
-A read-only [MCP](https://modelcontextprotocol.io) server for your own Garmin data. It lets an
-assistant such as Claude answer questions like "How did I sleep this week?" or "Is my resting
-heart rate going down?"
+A read-only [MCP](https://modelcontextprotocol.io) server for your own Garmin data. It lets
+Claude, or another AI app that supports MCP, answer questions like "How did I sleep this week?"
+or "Is my resting heart rate going down?"
 
 - **Live data** from Garmin Connect: sleep, HRV, resting heart rate, stress, body battery,
   steps, activities, training status and more.
@@ -12,6 +12,12 @@ heart rate going down?"
 
 What the tools return is sent to the assistant as part of the chat. This is an unofficial
 project, not connected with Garmin.
+
+[![Add to Claude](https://img.shields.io/badge/Add_to-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Garmin)
+
+The button is for Claude on the web, desktop and phone. It needs
+[your own deployed server](docs/deploy.md), whose address you enter after clicking. To run the
+server on your own computer instead, follow the steps below.
 
 ## Quick start
 
@@ -27,7 +33,7 @@ needed. `/path/to/garmin-mcp` below is wherever you put this repository.
    Type your password only into that prompt. It isn't saved; the session tokens go to
    `~/.garmin-mcp/`.
 
-2. Add the server to your MCP client. For the Claude desktop app, open Settings > Developer >
+2. Add the server to your AI app. For the Claude desktop app, open Settings > Developer >
    Edit Config:
 
        {
@@ -43,9 +49,12 @@ needed. `/path/to/garmin-mcp` below is wherever you put this repository.
 
        claude mcp add garmin -- uv run --directory /path/to/garmin-mcp garmin-mcp
 
-   If the client can't find `uv`, use the full path from `which uv`.
+   Cursor, VS Code, LM Studio and other apps that run local MCP servers take the same command and
+   arguments in their own MCP settings.
 
-3. Restart the client and ask about your week.
+   If the app can't find `uv`, use the full path from `which uv`.
+
+3. Restart the app and ask about your week.
 
 ## Options
 
@@ -97,7 +106,8 @@ server stops calling Garmin for 15 minutes. The first 14-day request makes 14 ca
 
 - **[Deploy it to your own server](docs/deploy.md):** run it on an always-on Ubuntu machine and
   use it from Claude on the web, desktop and phone, even when your own computer is off. Sign-in
-  goes through GitHub and lets in one account only.
+  goes through GitHub and lets in one account only. Other AI apps, such as ChatGPT, can be allowed
+  too.
 - **[Add complementary data sources](docs/import-data.md):** combine your Garmin data with
   exports from other apps. A short definition file tells the server which column is which, so
   you don't need to write code. A definition for Hevy is included as a ready-made example. For

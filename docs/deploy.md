@@ -3,10 +3,12 @@
 This runs the same tools on an always-on Ubuntu machine, so your own computer can be off. The
 local setup in the [README](../README.md) keeps working next to it.
 
-    Claude -> Tailscale Funnel (HTTPS) -> garmin-proxy (GitHub sign-in) -> garmin-mcp (web mode)
+    AI app -> Tailscale Funnel (HTTPS) -> garmin-proxy (GitHub sign-in) -> garmin-mcp (web mode)
 
 Both services listen on 127.0.0.1 only. The sign-in page is reachable from the internet, but
 only one GitHub account, set by its numeric ID, gets past it; everyone else gets a 401.
+
+It is set up for Claude. [Other AI apps](#use-it-with-other-ai-apps) can be allowed too.
 
 You need Ubuntu 24.04 or newer with SSH and an admin login, plus free Tailscale and GitHub
 accounts. It was tested on 24.04.
@@ -58,8 +60,33 @@ In the commands below, `USER@SERVER` is your admin login on the server and
 
        sudo tailscale funnel --bg 8766
 
-6. In [Connectors](https://claude.ai/customize/connectors), add a custom connector with the URL
-   `https://NAME.TAILNET.ts.net/mcp`. Leave the client ID and secret empty.
+6. Add it to Claude as a custom connector with the URL `https://NAME.TAILNET.ts.net/mcp`. Leave the
+   client ID and secret empty.
+
+   [![Add to Claude](https://img.shields.io/badge/Add_to-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Garmin)
+
+   If the button doesn't open the form, go to
+   [Connectors](https://claude.ai/customize/connectors) and choose **Add custom connector**.
+
+## Use it with other AI apps
+
+The server uses standard MCP over HTTPS with OAuth, so it isn't tied to Claude. The app must support
+remote MCP servers with OAuth and sign in through a fixed `https://` callback URL. Only Claude's is
+accepted until you allow another one:
+
+    cd /opt/garmin-mcp/deploy/proxy
+    sudo -u garmin-mcp -H ../../.venv-proxy/bin/python configure.py --allow-callback CALLBACK_URL
+    sudo systemctl restart garmin-proxy
+
+Then add `https://NAME.TAILNET.ts.net/mcp` in the app. You still sign in with the GitHub account from
+step 4, and what the tools return goes to that app's provider.
+
+| App | Works with this server? |
+|---|---|
+| Claude (web, desktop, phone) | Yes, tested |
+| ChatGPT | Should work, not tested. Allow `https://chatgpt.com/connector_platform_oauth_redirect`. OpenAI [lists custom MCP servers](https://help.openai.com/en/articles/12584461) for Business, Enterprise and Edu, on the web only |
+| Other web apps | If they meet the conditions above. Look up the callback URL in the app's own documentation |
+| Cursor, VS Code, LM Studio and other apps on your computer | Use the [local setup](../README.md#quick-start). Sign-ins that return to an app or to `localhost` aren't accepted here |
 
 ## Start, stop and check
 
@@ -91,12 +118,15 @@ Logins and keys are kept. So are files on the server that are newer than your co
 
 ## Revoke access
 
-- **Every Claude sign-in:** delete the saved sign-ins. Claude then has to connect again.
+- **Every AI app's sign-in:** delete the saved sign-ins. Claude and any other app then have to
+  connect again.
 
       sudo systemctl stop garmin-proxy
       sudo rm -rf /var/lib/garmin-mcp/.local/share/fastmcp
       sudo systemctl start garmin-proxy
 
+- **One of the other AI apps:** remove its URL from `extra_callbacks` in
+  `/var/lib/garmin-mcp/.garmin-proxy/config.json`, then delete the saved sign-ins as above.
 - **The GitHub secret:** make a new one in the OAuth app, delete the old one and repeat step 4.
 - **Garmin:** delete the saved login with
   `sudo rm /var/lib/garmin-mcp/.garmin-mcp/garmin_tokens.json`, restart `garmin-mcp` and change
@@ -111,6 +141,7 @@ Logins and keys are kept. So are files on the server that are newer than your co
 | "Serve is not enabled" or a similar message with a link | Open the link and approve it, then check with `tailscale funnel status` |
 | The address isn't found right after turning on Funnel | Wait a few minutes; DNS services pick it up at different times |
 | GitHub says the redirect URI doesn't match | The callback URL must be exactly the public URL plus `/auth/callback`, and `/upload/callback` for the upload page. Renaming the machine changes the public URL, so repeat steps 4 and 6 |
+| Another AI app can't register or sign in | Its callback URL isn't allowed yet, or differs slightly. See [other AI apps](#use-it-with-other-ai-apps) |
 | You sign in but every request gets a 401 | The numeric ID saved in step 4 isn't the account you signed in with |
 | Tools say Garmin isn't logged in | Repeat the login in step 3. If Garmin reports rate limiting (429), wait at least an hour |
 | Strength data is missing or old | Upload a new export, as described above |
@@ -119,7 +150,7 @@ Logins and keys are kept. So are files on the server that are newer than your co
 ## How sign-in is limited
 
 `deploy/proxy/garmin_proxy.py` checks the GitHub user ID on every request, and only sends
-sign-ins back to Claude's callback URL. Its tests run the whole flow against a fake GitHub:
+sign-ins back to Claude's callback URL and any you allowed. Its tests run the whole flow against a fake GitHub:
 
     uv sync
     cd deploy/proxy && uv run pytest
