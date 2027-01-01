@@ -1,4 +1,7 @@
-# garmind
+<h1>
+  <img alt="" src="assets/logo/garmind-mark.svg" width="40" align="top">
+  garmind
+</h1>
 
 A read-only [MCP](https://modelcontextprotocol.io) server for your own Garmin data. It lets
 Claude, or another AI app that supports MCP, answer questions like "How did I sleep this week?"
